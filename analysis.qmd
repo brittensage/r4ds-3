@@ -1,0 +1,131 @@
+---
+title: "Analyzing School Districts and Americans' Time Use"
+format: html
+author: brittensage"
+execute:
+  echo: false
+---
+
+```{r}
+#| message: false
+library(tidyverse)
+library(DBI)
+library(duckdb)
+library(dbplyr)
+```
+
+```{r}
+#| message: false
+con <- dbConnect(duckdb(), "data/seda_2025.duckdb")
+dbplyr_dist <- tbl(con, "district_scores")
+```
+
+```{r}
+#| cache: true
+#| cache.extra: !expr file.mtime("data/seda_2025.duckdb")
+score_change <- dbplyr_dist |>
+  filter(year %in% c(2015, 2023)) |>
+  group_by(district_id) |>
+  summarise(
+    score_2015 = max(if_else(year == 2015, rla_score, NA_real_)),
+    score_2023 = max(if_else(year == 2023, rla_score, NA_real_)),
+    .groups = "drop"
+  ) |>
+  filter(!is.na(score_2015), !is.na(score_2023)) |>
+  mutate(rla_change = score_2023 - score_2015) |>
+  select(district_id, rla_change) |>
+  collect()
+
+state_change <- tbl(con, "state_scores") |>
+  filter(year %in% c(2015, 2023)) |>
+  group_by(stateabb) |>
+  summarise(
+    score_2015 = max(if_else(year == 2015, rla_score, NA_real_)),
+    score_2023 = max(if_else(year == 2023, rla_score, NA_real_)),
+    .groups = "drop"
+  ) |>
+  filter(!is.na(score_2015), !is.na(score_2023)) |>
+  mutate(rla_change = score_2023 - score_2015) |>
+  select(stateabb, rla_change) |>
+  collect()
+
+print(state_change |> arrange(rla_change))
+```
+
+```{r}
+ggplot(score_change, aes(x = rla_change, fill = rla_change > 0)) +
+  geom_histogram(bins = 30, color = "white") +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  scale_fill_manual(
+    values = c(`FALSE` = "#2f6690", `TRUE` = "#d1495b"),
+    labels = c(`FALSE` = "Negative", `TRUE` = "Positive"),
+    name = "Change"
+  ) +
+  labs(
+    title = "Distribution of District Reading Score Changes",
+    subtitle = paste(nrow(score_change), "districts with data in 2015 and 2023"),
+    x = "Change in reading score (2023 - 2015)",
+    y = "Number of districts",
+    caption = "Source: SEDA 2025 district_scores table"
+  )
+```
+
+```{r}
+district_scores_2023 <- dbplyr_dist |>
+  filter(year == 2023, !is.na(rla_score)) |>
+  collect()
+
+ggplot(district_scores_2023, aes(x = rla_score)) +
+  geom_histogram(bins = 30, color = "white") +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  labs(
+    title = "Distribution of Reading Scores in 2023",
+    subtitle = paste(nrow(district_scores_2023), "districts with non-missing scores"),
+    x = "Reading score",
+    y = "Number of districts",
+    caption = "Source: SEDA 2025 district_scores table"
+  )
+```
+
+```{r}
+state_arrow_data <- tbl(con, "state_scores") |>
+  filter(year %in% c(2015, 2023)) |>
+  group_by(stateabb) |>
+  summarise(
+    score_2015 = max(if_else(year == 2015, rla_score, NA_real_)),
+    score_2023 = max(if_else(year == 2023, rla_score, NA_real_)),
+    .groups = "drop"
+  ) |>
+  filter(!is.na(score_2015), !is.na(score_2023)) |>
+  mutate(rla_change = score_2023 - score_2015) |>
+  arrange(score_2023) |>
+  collect() |>
+  mutate(
+    stateabb = factor(stateabb, levels = stateabb),
+    direction = case_when(
+      rla_change > 0 ~ "Increase",
+      rla_change < 0 ~ "Decrease",
+      TRUE ~ "No change"
+    )
+  )
+
+ggplot(state_arrow_data, aes(y = stateabb)) +
+  geom_segment(
+    aes(x = score_2015, xend = score_2023, yend = stateabb, color = direction),
+    linewidth = 0.7,
+    arrow = grid::arrow(length = grid::unit(0.12, "inches"), type = "closed")
+  ) +
+  geom_point(aes(x = score_2015), color = "gray55", size = 2) +
+  scale_color_manual(
+    values = c("Increase" = "#d1495b", "Decrease" = "#2f6690", "No change" = "gray55"),
+    name = "Direction"
+  ) +
+  labs(
+    title = "State Reading Score Changes, 2015 to 2023",
+    subtitle = paste(nrow(state_arrow_data), "states with data in both years"),
+    x = "Reading score",
+    y = NULL,
+    caption = "Source: SEDA 2025 state_scores table"
+  )
+```
+
